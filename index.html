@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ship Mode</title>
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b1020;
+      font-family: Arial, Helvetica, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    .hud {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      color: white;
+      font-size: 18px;
+      font-weight: 700;
+      text-shadow: 0 2px 6px rgba(0,0,0,0.6);
+      z-index: 2;
+    }
+
+    .center {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: white;
+      text-align: center;
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    .panel {
+      background: rgba(10, 16, 32, 0.72);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 18px;
+      padding: 22px 28px;
+      box-shadow: 0 14px 40px rgba(0,0,0,0.35);
+      backdrop-filter: blur(8px);
+      max-width: 90vw;
+    }
+
+    .title {
+      font-size: 34px;
+      font-weight: 900;
+      margin-bottom: 10px;
+    }
+
+    .subtitle {
+      font-size: 16px;
+      opacity: 0.9;
+      line-height: 1.5;
+    }
+
+    .hidden {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud" id="hud">Score: 0</div>
+
+  <div class="center" id="startScreen">
+    <div class="panel">
+      <div class="title">Ship Mode</div>
+      <div class="subtitle">
+        Spacebar, Mouse, up arrow.<br />
+        Click and hold to fly up :O <br />
+        Release to fall<br />
+        ENJOY :DDDD<br />
+        Press Enter or click to start.
+      </div>
+    </div>
+  </div>
+
+  <div class="center hidden" id="gameOverScreen">
+    <div class="panel">
+      <div class="title">Game Over</div>
+      <div class="subtitle">
+        Press R to restart<br />
+        or click / tap to try again.
+      </div>
+    </div>
+  </div>
+
+  <canvas id="game"></canvas>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const hud = document.getElementById("hud");
+    const startScreen = document.getElementById("startScreen");
+    const gameOverScreen = document.getElementById("gameOverScreen");
+
+    let W = 0, H = 0, dpr = 1;
+
+    const bgImg = new Image();
+    bgImg.src = "https://i.imgur.com/8nBgpwT.png";
+
+    const shipImg = new Image();
+    shipImg.src = "https://i.imgur.com/1ekFQ2T.png";
+
+    const game = {
+      state: "start",
+      score: 0,
+      best: 0,
+      time: 0,
+      speed: 5.5,
+      difficulty: 1,
+      ship: {
+        x: 180,
+        y: 0,
+        w: 60,
+        h: 40,
+        vy: 0,
+        thrust: false,
+        angle: 0
+      },
+      obstacles: [],
+      particles: []
+    };
+
+    let spawnTimer = 0;
+
+    function resize() {
+      dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+      W = window.innerWidth;
+      H = window.innerHeight;
+      canvas.width = Math.floor(W * dpr);
+      canvas.height = Math.floor(H * dpr);
+      canvas.style.width = W + "px";
+      canvas.style.height = H + "px";
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      if (game && game.ship) {
+        game.ship.y = Math.min(game.ship.y || H / 2, H - 20);
+      }
+    }
+
+    window.addEventListener("resize", resize);
+
+    function clamp(v, min, max) {
+      return Math.max(min, Math.min(max, v));
+    }
+
+    function resetGame() {
+      game.state = "playing";
+      game.score = 0;
+      game.time = 0;
+      game.speed = 4.8;
+      game.difficulty = 1;
+      game.ship.x = 180;
+      game.ship.y = H / 2;
+      game.ship.vy = 0;
+      game.ship.angle = 0;
+      game.obstacles.length = 0;
+      game.particles.length = 0;
+      spawnTimer = 0;
+      startScreen.classList.add("hidden");
+      gameOverScreen.classList.add("hidden");
+    }
+
+    function gameOver() {
+      if (game.state !== "playing") return;
+      game.state = "over";
+      gameOverScreen.classList.remove("hidden");
+    }
+
+    function spawnObstacle() {
+      const gapBase = Math.max(160, 240 - game.time * 0.25);
+      const gap = clamp(gapBase, 120, 240);
+      const margin = 70;
+      const center = margin + Math.random() * (H - margin * 2);
+      const topHeight = Math.max(0, center - gap / 2);
+      const bottomY = center + gap / 2;
+      const spikeCount = Math.floor(0 + Math.random() * 0);
+
+      game.obstacles.push({
+        x: W + 40,
+        w: 68,
+        gap,
+        topHeight,
+        bottomY,
+        spikeCount,
+        passed: false
+      });
+    }
+
+    function addThrusterParticles() {
+      for (let i = 0; i < 2; i++) {
+        game.particles.push({
+          x: game.ship.x - 18,
+          y: game.ship.y + (Math.random() * 10 - 5),
+          vx: -2.5 - Math.random() * 2.5,
+          vy: (Math.random() - 0.5) * 1.4,
+          life: 1,
+          size: 2 + Math.random() * 3
+        });
+      }
+    }
+
+    function drawBackground() {
+      if (bgImg.complete && bgImg.naturalWidth > 0) {
+        const imgRatio = bgImg.naturalWidth / bgImg.naturalHeight;
+        const canvasRatio = W / H;
+
+        let sx = 0, sy = 0, sw = bgImg.naturalWidth, sh = bgImg.naturalHeight;
+
+        if (imgRatio > canvasRatio) {
+          sw = bgImg.naturalHeight * canvasRatio;
+          sx = (bgImg.naturalWidth - sw) / 2;
+        } else {
+          sh = bgImg.naturalWidth / canvasRatio;
+          sy = (bgImg.naturalHeight - sh) / 2;
+        }
+
+        ctx.drawImage(bgImg, sx, sy, sw, sh, 0, 0, W, H);
+      } else {
+        const grad = ctx.createLinearGradient(0, 0, 0, H);
+        grad.addColorStop(0, "#0b1020");
+        grad.addColorStop(1, "#101a33");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+      }
+    }
+
+    function drawShip() {
+      const s = game.ship;
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.rotate(s.angle);
+
+      const shipW = 72;
+      const shipH = 48;
+
+      if (shipImg.complete && shipImg.naturalWidth > 0) {
+        ctx.drawImage(shipImg, -shipW / 2, -shipH / 2, shipW, shipH);
+      } else {
+        ctx.fillStyle = "#8fd3ff";
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2;
+
+        ctx.beginPath();
+        ctx.moveTo(-18, -10);
+        ctx.lineTo(18, 0);
+        ctx.lineTo(-18, 10);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#18324f";
+        ctx.beginPath();
+        ctx.moveTo(-5, -4);
+        ctx.lineTo(8, 0);
+        ctx.lineTo(-5, 4);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      if (s.thrust) {
+        ctx.fillStyle = "#ffb347";
+        ctx.beginPath();
+        ctx.moveTo(-18, -6);
+        ctx.lineTo(-30 - Math.random() * 10, 0);
+        ctx.lineTo(-18, 6);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
+    function drawObstacles() {
+      for (const o of game.obstacles) {
+        const spikeW = o.w;
+        const spikeH = 24;
+
+        ctx.fillStyle = "#141414";
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2;
+        ctx.lineJoin = "round";
+
+        ctx.fillRect(o.x, 0, o.w, o.topHeight);
+        ctx.strokeRect(o.x, 0, o.w, o.topHeight);
+
+        for (let i = 0; i < o.spikeCount; i++) {
+          const px = o.x + i * (spikeW / o.spikeCount);
+          const pw = spikeW / o.spikeCount;
+
+          ctx.beginPath();
+          ctx.moveTo(px, o.topHeight);
+          ctx.lineTo(px + pw / 2, o.topHeight - spikeH);
+          ctx.lineTo(px + pw, o.topHeight);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        const bottomTop = o.bottomY;
+        ctx.fillRect(o.x, bottomTop, o.w, H - bottomTop);
+        ctx.strokeRect(o.x, bottomTop, o.w, H - bottomTop);
+
+        for (let i = 0; i < o.spikeCount; i++) {
+          const px = o.x + i * (spikeW / o.spikeCount);
+          const pw = spikeW / o.spikeCount;
+
+          ctx.beginPath();
+          ctx.moveTo(px, bottomTop);
+          ctx.lineTo(px + pw / 2, bottomTop + spikeH);
+          ctx.lineTo(px + pw, bottomTop);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = "rgba(255,255,255,0.12)";
+        ctx.fillRect(o.x + o.w - 10, 0, 10, o.topHeight);
+        ctx.fillRect(o.x + o.w - 10, bottomTop, 10, H - bottomTop);
+      }
+    }
+
+    function drawParticles() {
+      for (const p of game.particles) {
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.fillStyle = "#ffd27a";
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function collideRectCircle(px, py, radius, rx, ry, rw, rh) {
+      const cx = clamp(px, rx, rx + rw);
+      const cy = clamp(py, ry, ry + rh);
+      const dx = px - cx;
+      const dy = py - cy;
+      return dx * dx + dy * dy < radius * radius;
+    }
+
+    function update() {
+      if (game.state !== "playing") return;
+
+      game.time += 1 / 60;
+      game.score += 1 / 60;
+      game.speed = 4.8 + game.time * 0.02;
+      game.difficulty = 1 + game.time * 0.01;
+
+      const ship = game.ship;
+      const gravity = 0.42 + game.time * 0.002;
+      const lift = -0.72;
+
+      if (ship.thrust) {
+        ship.vy += lift;
+        addThrusterParticles();
+      }
+
+      ship.vy += gravity;
+      ship.vy = clamp(ship.vy, -8, 8);
+      ship.y += ship.vy;
+      ship.angle = clamp(ship.vy * 0.09, -0.55, 0.8);
+
+      if (ship.y < 0 || ship.y > H) {
+        gameOver();
+      }
+
+      spawnTimer++;
+      const spawnEvery = Math.max(85, 135 - game.time * 0.4);
+      if (spawnTimer >= spawnEvery) {
+        spawnTimer = 0;
+        spawnObstacle();
+      }
+
+      for (const o of game.obstacles) {
+        o.x -= game.speed;
+
+        const shipRadius = 12;
+        const topHit = collideRectCircle(ship.x, ship.y, shipRadius, o.x, 0, o.w, o.topHeight);
+        const bottomHit = collideRectCircle(ship.x, ship.y, shipRadius, o.x, o.bottomY, o.w, H - o.bottomY);
+        if (topHit || bottomHit) {
+          gameOver();
+        }
+      }
+
+      game.obstacles = game.obstacles.filter(o => o.x + o.w > -50);
+
+      for (const p of game.particles) {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.life -= 0.035;
+      }
+      game.particles = game.particles.filter(p => p.life > 0);
+    }
+
+    function render() {
+      drawBackground();
+      drawParticles();
+      drawObstacles();
+      drawShip();
+
+      hud.textContent = "Score: " + Math.floor(game.score);
+
+      if (game.state === "playing") {
+        gameOverScreen.classList.add("hidden");
+      }
+    }
+
+    function loop() {
+      update();
+      render();
+      requestAnimationFrame(loop);
+    }
+
+    function startOrThrust(on) {
+      if (game.state === "start") resetGame();
+      if (game.state === "over") resetGame();
+      game.ship.thrust = on;
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space") {
+        e.preventDefault();
+        startOrThrust(true);
+      }
+      if (e.code === "Enter" && game.state !== "playing") {
+        resetGame();
+      }
+      if (e.code === "KeyR") {
+        resetGame();
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      if (e.code === "Space") {
+        game.ship.thrust = false;
+      }
+    });
+
+    window.addEventListener("mousedown", () => {
+      startOrThrust(true);
+    });
+
+    window.addEventListener("mouseup", () => {
+      game.ship.thrust = false;
+    });
+
+    window.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      startOrThrust(true);
+    }, { passive: false });
+
+    window.addEventListener("touchend", () => {
+      game.ship.thrust = false;
+    });
+
+    window.addEventListener("click", () => {
+      if (game.state !== "playing") {
+        resetGame();
+      }
+    });
+
+    resize();
+    game.ship.y = H / 2;
+    render();
+    loop();
+  </script>
+</body>
+</html>
